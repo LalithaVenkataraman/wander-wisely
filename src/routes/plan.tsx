@@ -15,6 +15,8 @@ import {
 } from "@/lib/wandr-mock";
 import { wandrAct } from "@/lib/wandr-ai.functions";
 import { getPostcards } from "@/lib/postcards";
+import { VideoTile } from "@/components/VideoTile";
+import { pickHighlightIds } from "@/lib/highlights";
 import { createTrip, updateTripBrief, saveOutput } from "@/lib/wandr-history";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "@tanstack/react-router";
@@ -664,6 +666,22 @@ function ItineraryView({
     d.stops.map((s, stopIdx) => ({ stop: s, dayTitle: d.title, dayIdx, stopIdx }))
   );
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const highlightIds = pickHighlightIds(it);
+  const visibleStops = allStops
+    .map((item, globalIdx) => ({ ...item, globalIdx }))
+    .filter((item) => showAll || highlightIds.has(item.stop.id));
+  const hiddenCount = allStops.length - visibleStops.length;
+  // Give each visible tile its own photo so neighbours never repeat.
+  const photoPool = getPostcards(it.city, it.country, 12);
+  const usedPhotos = new Set<number>();
+  const tilePhotos = visibleStops.map(({ stop }) => {
+    let idx = hashStr(stop.id) % photoPool.length;
+    for (let n = 0; n < photoPool.length && usedPhotos.has(idx); n++) idx = (idx + 1) % photoPool.length;
+    usedPhotos.add(idx);
+    return photoPool[idx] ?? "";
+  });
+  const tripVideos = it.videos.slice(0, 2);
 
   const tabs: { key: typeof tab; label: string }[] = [
     { key: "days", label: "Days" },
@@ -730,19 +748,30 @@ function ItineraryView({
 
       {tab === "days" && (
         <section className="mb-12">
-          <p className="text-xs text-muted-foreground mb-4 italic">One big mood board — drag to rearrange, or drop in your own.</p>
-          <div className="grid grid-cols-2 md:grid-cols-6 auto-rows-[130px] gap-3">
-            {allStops.map((item, globalIdx) => {
-              const { stop, dayIdx, stopIdx } = item;
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <p className="text-xs text-muted-foreground italic">
+              {showAll ? "Every stop, in order — drag to rearrange." : "The highlights — drag to rearrange."}
+            </p>
+            {(showAll || hiddenCount > 0) && (
+              <button
+                onClick={() => setShowAll((v) => !v)}
+                className="shrink-0 text-xs px-3 py-1.5 rounded-full border border-border bg-card text-foreground/80 hover:text-foreground cursor-pointer"
+              >
+                {showAll ? "Just the highlights" : `See all ${allStops.length} stops`}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-6 auto-rows-[190px] md:auto-rows-[220px] gap-4">
+            {visibleStops.map((item, visIdx) => {
+              const { stop, dayIdx, stopIdx, globalIdx } = item;
               const prev = stopIdx > 0 ? it.days[dayIdx].stops[stopIdx - 1] : null;
               const crossCommute = prev ? commuteFor(prev, stop) : null;
               return (
                 <StopCard
                   key={stop.id}
                   stop={stop}
-                  city={it.city}
-                  country={it.country}
-                  size={bentoSize(globalIdx, allStops.length)}
+                  size={bentoSize(visIdx, visibleStops.length)}
+                  img={tilePhotos[visIdx] ?? ""}
                   commute={crossCommute}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move";
@@ -773,10 +802,12 @@ function ItineraryView({
               );
             })}
 
+          </div>
+          <div className="mt-4">
             {addingDay !== null ? (
-              <div className="col-span-2 md:col-span-6 row-span-1 flex items-center gap-2 px-2">
+              <div className="flex items-center gap-2 px-2">
                 <form
-                  onSubmit={(e) => { e.preventDefault(); onAddStop(addingDay, addText); setAddingDay(null); setAddText(""); }}
+                  onSubmit={(e) => { e.preventDefault(); onAddStop(addingDay, addText); setAddingDay(null); setAddText(""); setShowAll(true); }}
                   className="flex items-center gap-2 w-full"
                 >
                   <input
@@ -793,12 +824,23 @@ function ItineraryView({
             ) : (
               <button
                 onClick={() => { setAddingDay(it.days.length - 1); setAddText(""); }}
-                className="col-span-2 md:col-span-6 row-span-1 text-xs text-muted-foreground hover:text-foreground border border-dashed border-border rounded-xl py-2 cursor-pointer"
+                className="w-full text-xs text-muted-foreground hover:text-foreground border border-dashed border-border rounded-xl py-3 cursor-pointer"
               >
                 + Add a stop
               </button>
             )}
           </div>
+
+          {tripVideos.length > 0 && (
+            <div className="mt-10">
+              <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-3">Watch before you go</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {tripVideos.map((v) => (
+                  <VideoTile key={v.query} query={v.query} className="aspect-video" />
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -889,22 +931,12 @@ function commuteFor(from: { id: string }, to: { id: string }): Commute {
   return { icon: icons[label], label, mins };
 }
 
-function stopImages(stop: { id: string; title: string }, city: string, country: string, n = 6): string[] {
-  // Reuse the postcards source (proven reliable) and rotate per stop id.
-  const pool = getPostcards(city, country, 8);
-  const offset = hashStr(stop.id) % pool.length;
-  const out: string[] = [];
-  for (let i = 0; i < n; i++) out.push(pool[(offset + i) % pool.length]);
-  return out;
-}
-
 function StopCard({
-  stop, city, country, commute, size = "sm",
+  stop, img, commute, size = "sm",
   onDragStart, onDragEnd, onDragOver, onDrop, onRemove, onExpand,
 }: {
   stop: { id: string; title: string; note: string; durationMin: number; timeOfDay: string };
-  city: string;
-  country: string;
+  img: string;
   commute: Commute | null;
   size?: "sm" | "md" | "lg" | "wide" | "tall";
   onDragStart: (e: React.DragEvent) => void;
@@ -914,7 +946,6 @@ function StopCard({
   onRemove: () => void;
   onExpand: () => void;
 }) {
-  const img = stopImages(stop, city, country, 1)[0];
   const hours = Math.round((stop.durationMin / 60) * 10) / 10;
   const spanClass =
     size === "lg" ? "col-span-2 row-span-2 md:col-span-3 md:row-span-2" :
@@ -946,7 +977,7 @@ function StopCard({
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/20" />
       </div>
-      <div className="absolute inset-0 flex flex-col justify-between p-3">
+      <div className="absolute inset-0 flex flex-col justify-between p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="w-7 h-7 rounded-full bg-black/50 backdrop-blur flex items-center justify-center text-[11px] text-white/80 opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden>
             ⠿
@@ -967,10 +998,10 @@ function StopCard({
           </div>
         )}
           <div className="flex items-baseline justify-between gap-2">
-            <div className="text-[15px] font-normal text-white leading-tight line-clamp-2">{stop.title}</div>
+            <div className="text-lg font-normal text-white leading-tight line-clamp-2">{stop.title}</div>
             <div className="text-[11px] text-white/60 shrink-0">{hours}h</div>
         </div>
-          <div className="text-[12px] italic text-white/70 mt-1 line-clamp-2">{stop.note}</div>
+          <div className="text-[13px] italic text-white/75 mt-1 line-clamp-2">{stop.note}</div>
       </div>
     </div>
     </div>
@@ -978,14 +1009,14 @@ function StopCard({
 }
 
 function bentoSize(i: number, total: number): "sm" | "md" | "lg" | "wide" | "tall" {
-  // Rotating pattern that fills a 6-col grid nicely for common day sizes (3–6 stops).
-  const pattern: Array<"sm" | "md" | "lg" | "wide" | "tall"> =
-    total <= 2 ? ["lg", "md"] :
-    total === 3 ? ["lg", "md", "md"] :
-    total === 4 ? ["lg", "md", "md", "md"] :
-    total === 5 ? ["lg", "md", "md", "sm", "sm"] :
-                  ["lg", "md", "sm", "sm", "md", "md"];
-  return pattern[i % pattern.length];
+  // Only two roomy sizes: a big square-ish tile and a half-width tile.
+  // Each pattern fills the 6-column grid with no gaps.
+  const pattern: Array<"lg" | "md"> =
+    total === 1 ? ["lg"] :
+    total === 2 ? ["lg", "lg"] :
+    total === 4 ? ["lg", "lg", "md", "md"] :
+                  ["lg", "md", "md", "md", "md"];
+  return pattern[i % pattern.length] ?? "md";
 }
 
 function PolaroidStack({ city, country }: { city: string; country: string }) {
@@ -1079,14 +1110,7 @@ function StopDetailModal({
   onPrev: () => void;
   onNext: () => void;
 }) {
-  const variants = ["shorts", "walk tour", "vlog", "food", "travel guide", "things to do"];
-  const shorts = variants.map((v) => {
-    const q = `${stop.title} ${city} ${v}`;
-    return {
-      query: q,
-      embed: `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(q)}&playsinline=1&modestbranding=1&rel=0`,
-    };
-  });
+  const videoQuery = `${stop.title} ${city} travel`;
   return (
     <div
       className="fixed inset-0 z-50 bg-background/90 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
@@ -1139,32 +1163,12 @@ function StopDetailModal({
             <p className="text-sm text-foreground/80 leading-relaxed">{stop.note}</p>
           </div>
 
-          {/* Shorts feed — horizontal on desktop, vertical snap on mobile */}
+          {/* Two real videos about this stop — play in place */}
           <div className="px-6 pb-6">
-            <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-2 md:mb-3">
-              Shorts · <span className="hidden md:inline">scroll sideways for more</span><span className="md:hidden">swipe up for more</span>
-            </div>
-            {/* Mobile: vertical snap scroll; Desktop: horizontal snap scroll */}
-            <div className="h-[70vh] overflow-y-auto snap-y snap-mandatory rounded-2xl bg-black space-y-0 md:h-[540px] md:overflow-x-auto md:overflow-y-hidden md:snap-x md:snap-mandatory md:flex md:flex-row md:gap-3 md:rounded-2xl md:bg-black/5 md:p-3">
-              {shorts.map((s, i) => (
-                <div
-                  key={i}
-                  className="snap-start h-[70vh] w-full flex items-center justify-center relative md:h-[520px] md:w-[292px] md:shrink-0 md:snap-start"
-                >
-                  <div className="aspect-[9/16] h-full max-h-[70vh] bg-black relative md:h-full md:max-h-full md:w-full md:rounded-xl md:overflow-hidden">
-                    <iframe
-                      src={s.embed}
-                      title={s.query}
-                      className="w-full h-full"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                      allowFullScreen
-                    />
-                    <div className="absolute bottom-3 left-3 text-[10px] uppercase tracking-widest bg-black/60 text-white px-2 py-0.5 rounded-full">
-                      {s.query.split(" ").slice(-2).join(" ")}
-                    </div>
-                  </div>
-                </div>
-              ))}
+            <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-3">Watch</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <VideoTile key={stop.id + "-0"} query={videoQuery} pick={0} className="aspect-video" />
+              <VideoTile key={stop.id + "-1"} query={videoQuery} pick={1} className="aspect-video" />
             </div>
           </div>
         </div>
@@ -1211,23 +1215,6 @@ function PhotoTile({
   );
 }
 
-function ReelTile({ src, title, className = "" }: { src: string; title: string; className?: string }) {
-  return (
-    <div className={`relative rounded-2xl overflow-hidden bg-black border border-border ${className}`}>
-      <iframe
-        src={src}
-        title={title}
-        className="absolute inset-0 w-full h-full"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-        allowFullScreen
-      />
-      <div className="absolute top-2 left-2 text-[10px] uppercase tracking-widest bg-black/60 text-white px-2 py-0.5 rounded-full pointer-events-none">
-        ▶ {title}
-      </div>
-    </div>
-  );
-}
-
 function MoodBoard({
   card,
   onBack,
@@ -1248,8 +1235,6 @@ function MoodBoard({
         { title: "Best things to do", query: `${card.city} things to do` },
       ]
   ).slice(0, 3);
-  const embed = (q: string) =>
-    `https://www.youtube.com/embed?listType=search&list=${encodeURIComponent(q)}&modestbranding=1&rel=0&playsinline=1`;
   // Witty one-liners per tile — playful, low-effort vibe copy.
   const c = card.city;
   const captions = [
@@ -1307,7 +1292,7 @@ function MoodBoard({
           caption={captions[0]}
           className="col-span-2 row-span-2"
         />
-        <ReelTile src={embed(reels[0].query)} title={reels[0].title} className="col-span-2 row-span-2" />
+        <VideoTile query={reels[0].query} title={reels[0].title} className="col-span-2 row-span-2" />
 
         {/* Row 3: two small photos + note */}
         <PhotoTile src={photos[2]} fb={fallback(2)} caption={captions[1]} />
@@ -1318,7 +1303,7 @@ function MoodBoard({
         </div>
 
         {/* Row 4-5: Reel 2 + big photo */}
-        <ReelTile src={embed(reels[1].query)} title={reels[1].title} className="col-span-2 row-span-2" />
+        <VideoTile query={reels[1].query} title={reels[1].title} className="col-span-2 row-span-2" />
         <PhotoTile
           src={photos[4]}
           fb={fallback(4)}
