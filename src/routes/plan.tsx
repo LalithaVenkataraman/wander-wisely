@@ -681,7 +681,7 @@ function ItineraryView({
     usedPhotos.add(idx);
     return photoPool[idx] ?? "";
   });
-  const tripVideos = it.videos.slice(0, 2);
+  const tripVideos = it.videos.slice(0, 3);
 
   const tabs: { key: typeof tab; label: string }[] = [
     { key: "days", label: "Days" },
@@ -834,9 +834,9 @@ function ItineraryView({
           {tripVideos.length > 0 && (
             <div className="mt-10">
               <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-3">Watch before you go</div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                 {tripVideos.map((v) => (
-                  <VideoTile key={v.query} query={v.query} className="aspect-video" />
+                  <VideoTile key={v.query} query={v.query} shorts className="aspect-[9/16]" />
                 ))}
               </div>
             </div>
@@ -1292,7 +1292,8 @@ function MoodBoard({
           caption={captions[0]}
           className="col-span-2 row-span-2"
         />
-        <VideoTile query={reels[0].query} title={reels[0].title} className="col-span-2 row-span-2" />
+        <VideoTile query={reels[0].query} shorts className="row-span-2" />
+        <VideoTile query={reels[1].query} shorts className="row-span-2" />
 
         {/* Row 3: two small photos + note */}
         <PhotoTile src={photos[2]} fb={fallback(2)} caption={captions[1]} />
@@ -1303,7 +1304,7 @@ function MoodBoard({
         </div>
 
         {/* Row 4-5: Reel 2 + big photo */}
-        <VideoTile query={reels[1].query} title={reels[1].title} className="col-span-2 row-span-2" />
+        <PhotoTile src={photos[5]} fb={fallback(5)} caption={captions[4]} className="col-span-2 row-span-2" />
         <PhotoTile
           src={photos[4]}
           fb={fallback(4)}

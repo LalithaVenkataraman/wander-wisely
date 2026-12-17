@@ -21,10 +21,10 @@ async function checkEmbeddable(id: string): Promise<FoundVideo | null> {
   }
 }
 
-export async function searchYoutube(query: string, count: number): Promise<FoundVideo[]> {
+export async function searchYoutube(query: string, count: number, shorts = false): Promise<FoundVideo[]> {
   try {
     const res = await fetch(
-      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=en`,
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(shorts ? `${query} shorts` : query)}&hl=en`,
       {
         headers: {
           "User-Agent": UA,
@@ -36,7 +36,10 @@ export async function searchYoutube(query: string, count: number): Promise<Found
     if (!res.ok) return [];
     const html = await res.text();
     const ids: string[] = [];
-    const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/g;
+    // Shorts and regular videos sit in different parts of the results page.
+    const re = shorts
+      ? /"reelWatchEndpoint":\{"videoId":"([A-Za-z0-9_-]{11})"/g
+      : /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(html)) && ids.length < count + 3) {
       const id = m[1];

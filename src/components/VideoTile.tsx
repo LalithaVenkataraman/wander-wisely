@@ -12,18 +12,21 @@ export function VideoTile({
   query,
   title,
   pick = 0,
+  shorts = false,
   className = "",
 }: {
   query: string;
   title?: string;
   pick?: number;
+  /** Vertical YouTube Shorts instead of regular videos. */
+  shorts?: boolean;
   className?: string;
 }) {
   const find = useServerFn(findVideos);
   const count = Math.min(3, pick + 1);
   const { data, isLoading } = useQuery({
-    queryKey: ["youtube", query, count],
-    queryFn: () => find({ data: { query, count } }),
+    queryKey: ["youtube", query, count, shorts],
+    queryFn: () => find({ data: { query, count, shorts } }),
     staleTime: Infinity,
     retry: 1,
   });
@@ -78,7 +81,14 @@ export function VideoTile({
       className={`${shell} group/video cursor-pointer text-left block w-full`}
     >
       <img
-        src={`https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`}
+        src={`https://i.ytimg.com/vi/${video.id}/${shorts ? "oar2" : "hqdefault"}.jpg`}
+        onError={(e) => {
+          const el = e.currentTarget;
+          if (el.dataset["fb"] !== "1") {
+            el.dataset["fb"] = "1";
+            el.src = `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+          }
+        }}
         alt=""
         loading="lazy"
         draggable={false}
