@@ -17,6 +17,7 @@ import { wandrAct } from "@/lib/wandr-ai.functions";
 import { getPostcards } from "@/lib/postcards";
 import { VideoTile } from "@/components/VideoTile";
 import { pickHighlightIds } from "@/lib/highlights";
+import { destinationCard, mergeTripBrief, missingTripFields, scopeDestinationCards, type Destination } from "@/lib/trip-intake";
 import { createTrip, updateTripBrief, saveOutput } from "@/lib/wandr-history";
 import { useAuth } from "@/hooks/useAuth";
 import { Link } from "@tanstack/react-router";
@@ -29,6 +30,10 @@ export const Route = createFileRoute("/plan")({
     meta: [
       { title: "Wandr — planning…" },
       { name: "description", content: "Your trip, taking shape." },
+      { property: "og:title", content: "Wandr — your trip, taking shape" },
+      { property: "og:description", content: "A personal mood board and itinerary shaped around your travel plans." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: PlanPage,
@@ -64,6 +69,9 @@ function PlanPage() {
   const chatEndRef = useRef<HTMLDivElement>(null);
   const briefRef = useRef<TripBrief>({});
   const chatRef = useRef<ChatMsg[]>([]);
+  const destinationRef = useRef<Destination | undefined>(undefined);
+  const initialPromptRef = useRef("");
+  const previewRequestRef = useRef(0);
   const tripIdRef = useRef<string | null>(null);
   const savedOutputSigRef = useRef<Set<string>>(new Set());
   const { user } = useAuth();
@@ -76,16 +84,16 @@ function PlanPage() {
   const runShortlist = async (prompt: string, refinement?: string) => {
     setThinking(true);
     try {
-      const r = await act({ data: { mode: "shortlist", prompt, refinement, brief: briefRef.current, history: chatRef.current } });
+      const r = await act({ data: { mode: "shortlist", prompt, refinement, brief: briefRef.current, history: chatRef.current, currentCity: destinationRef.current?.city, currentCountry: destinationRef.current?.country } });
       if (r.cards && r.cards.length) {
-        setPane({ label: r.label ?? "A few ideas", cards: r.cards });
+        setPane({ label: destinationRef.current?.city ?? r.label ?? "A few ideas", cards: scopeDestinationCards(r.cards, destinationRef.current) });
         setPreviewMode(false);
       }
       if (r.reply) pushWandr(r.reply, r.quickReplies);
     } catch (e) {
       // graceful fallback to mock
       const fb = getDestinationsForPrompt(prompt);
-      setPane(fb);
+      setPane({ label: destinationRef.current?.city ?? fb.label, cards: scopeDestinationCards(fb.cards, destinationRef.current) });
       setPreviewMode(false);
       pushWandr(`(Using offline picks — ${(e as Error).message.slice(0, 80)})`);
     } finally {
@@ -97,17 +105,22 @@ function PlanPage() {
   // intake Q&A is still happening. Doesn't push chat or block the UI.
   const runPreview = async (prompt: string) => {
     if (itinerary) return;
+    const request = ++previewRequestRef.current;
+    const destination = destinationRef.current;
     setPreviewLoading(true);
     try {
-      const r = await act({ data: { mode: "shortlist", prompt, brief: briefRef.current, history: chatRef.current } });
-      if (r.cards && r.cards.length) {
-        setPane({ label: r.label ?? "Early ideas", cards: r.cards });
+      const r = await act({ data: { mode: "shortlist", prompt, brief: briefRef.current, history: chatRef.current, currentCity: destination?.city, currentCountry: destination?.country } });
+      if (request === previewRequestRef.current && r.cards?.length) {
+        const cards = scopeDestinationCards(r.cards, destinationRef.current);
+        setPane({ label: destinationRef.current?.city ?? r.label ?? "Early ideas", cards });
+        if (destinationRef.current) setMoodCard((current) => current ? cards[0] : null);
       }
     } catch {
+      if (request !== previewRequestRef.current) return;
       const fb = getDestinationsForPrompt(prompt);
-      setPane(fb);
+      setPane({ label: destinationRef.current?.city ?? fb.label, cards: scopeDestinationCards(fb.cards, destinationRef.current) });
     } finally {
-      setPreviewLoading(false);
+      if (request === previewRequestRef.current) setPreviewLoading(false);
     }
   };
 
@@ -143,11 +156,12 @@ function PlanPage() {
       navigate({ to: "/" });
       return;
     }
-    setChat([{ who: "you", text: initialPrompt }]);
+    initialPromptRef.current = initialPrompt;
+    chatRef.current = [{ who: "you", text: initialPrompt }];
+    setChat(chatRef.current);
     // Kick off a conversational intake instead of jumping straight to cards.
     runIntake(initialPrompt);
-    // And immediately seed the right pane with preview recommendations.
-    runPreview(initialPrompt);
+    // Resolve the prompt first: never race intake against unrelated recommendations.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -194,7 +208,16 @@ function PlanPage() {
         refinement: prompt,
         paneShown: false,
       }});
-      if (r.brief) setBrief((b) => ({ ...b, ...r.brief }));
+      if (r.brief) {
+        briefRef.current = mergeTripBrief(briefRef.current, r.brief);
+        setBrief(briefRef.current);
+      }
+      if (r.destination) {
+        destinationRef.current = r.destination;
+        const selected = destinationCard(r.destination);
+        setPane({ label: selected.city, cards: [selected] });
+        if (!itinerary) setMoodCard(selected);
+      }
       if (r.reply) pushWandr(r.reply, r.quickReplies);
       if (r.intent === "itinerary" && r.destination) {
         const card: DestinationCard = {
@@ -206,9 +229,11 @@ function PlanPage() {
         await runItinerary(card, paceToStyle(briefRef.current.pace));
       } else if (r.intent === "shortlist") {
         await runShortlist(prompt);
+      } else {
+        runPreview(prompt);
       }
     } catch (e) {
-      pushWandr(`(Hit a snag — ${(e as Error).message.slice(0, 80)}) Tell me when you're thinking of going?`);
+      pushWandr("I couldn't read your trip details just now. Please try again — you don't need to repeat them one by one.");
     } finally {
       setThinking(false);
     }
@@ -220,6 +245,7 @@ function PlanPage() {
 
   const setChip = (key: ChipKey, value: string) => {
     const next = { ...briefRef.current, [key]: value };
+    briefRef.current = next;
     setBrief(next);
     setOpenChip(null);
     setChat((c) => [
@@ -228,7 +254,7 @@ function PlanPage() {
       { who: "wandr", text: wittyAckFor(key, value) },
     ]);
     // Refresh preview cards as the brief gets richer.
-    if (!itinerary && previewMode) runPreview(q ?? "");
+    if (!itinerary && previewMode) runPreview(initialPromptRef.current);
   };
 
   const tryPick = (card: DestinationCard) => {
@@ -252,6 +278,11 @@ function PlanPage() {
   };
 
   const confirmPick = (card: DestinationCard) => {
+    destinationRef.current = { city: card.city, country: card.country };
+    if (missingTripFields(briefRef.current, destinationRef.current).length) {
+      submitMessage(`Plan my itinerary for ${card.city}.`);
+      return;
+    }
     const style: ItineraryStyle =
       brief.pace === "Mindful" ? "mindful" : brief.pace === "Pack it in" ? "max" : "balanced";
     setPendingCard(null);
@@ -278,8 +309,17 @@ function PlanPage() {
     setThinking(true);
     try {
       const paneCommitted = (!!pane && !previewMode) || !!itinerary;
-      const r = await act({ data: { mode: "reply", brief: briefRef.current, history: [...chatRef.current, { who: "you", text: v }], refinement: v, paneShown: paneCommitted } });
-      if (r.brief) setBrief((b) => ({ ...b, ...r.brief }));
+      const r = await act({ data: { mode: "reply", prompt: initialPromptRef.current, brief: briefRef.current, history: [...chatRef.current, { who: "you", text: v }], refinement: v, paneShown: paneCommitted, currentCity: destinationRef.current?.city ?? itinerary?.city, currentCountry: destinationRef.current?.country ?? itinerary?.country, currentItinerary: itinerary ?? undefined } });
+      if (r.brief) {
+        briefRef.current = mergeTripBrief(briefRef.current, r.brief);
+        setBrief(briefRef.current);
+      }
+      if (r.destination) {
+        destinationRef.current = r.destination;
+        const selected = destinationCard(r.destination);
+        setPane({ label: selected.city, cards: [selected] });
+        if (!itinerary) setMoodCard(selected);
+      }
       if (r.reply) pushWandr(r.reply, r.quickReplies);
       if (r.intent === "itinerary" && r.destination && !itinerary) {
         // User named a destination in chat — skip cards, go straight to itinerary.
@@ -294,10 +334,10 @@ function PlanPage() {
         const card: DestinationCard = { id: itinerary.id, city: itinerary.city, country: itinerary.country, tag: "", bestMonths: "", budget: "", flightTime: "", reels: itinerary.reels };
         await runItinerary(card, itinerary.style, v, itinerary);
       } else if (r.intent === "shortlist") {
-        await runShortlist(q ?? itinerary?.city ?? "", v);
+        await runShortlist(initialPromptRef.current, v);
       } else if (r.intent === "chat" && !itinerary && previewMode) {
         // Silently refresh the live preview as more details come in.
-        runPreview(q ?? "");
+        runPreview(initialPromptRef.current);
       }
     } catch (e) {
       pushWandr(`Hmm, I lost my train of thought (${(e as Error).message.slice(0, 80)}). Try again?`);
@@ -588,7 +628,9 @@ function CardsView({
         )}
       </div>
       <p className="text-sm text-muted-foreground mb-8">
-        {preview
+        {pane.cards.length === 1
+          ? "Your destination — shaped around the details you share."
+          : preview
           ? "These shift as we chat. Pick one anytime to lock it in."
           : "Real options — scroll through. Tap the polaroid stack to flip photos. ✨"}
       </p>
@@ -1262,7 +1304,9 @@ function MoodBoard({
           <img
             src={photos[0]}
             alt=""
-            loading="lazy"
+            fetchPriority="high"
+            width={1200}
+            height={600}
             className="w-full h-full object-cover [filter:saturate(0.7)_contrast(1.2)_brightness(0.75)]"
             onError={(e) => {
               (e.currentTarget.parentElement as HTMLElement).classList.add("bg-gradient-to-br", "from-primary/20", "to-muted");
