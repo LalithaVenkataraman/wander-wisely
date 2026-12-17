@@ -20,16 +20,17 @@ export type Database = {
           id: string
           kind: string
           label: string | null
-          payload: Json
+          payload: NonNullable<Json>
           trip_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
           kind: string
           label?: string | null
-          payload: Json
+          payload: NonNullable<Json>
           trip_id: string
           user_id: string
         }
@@ -38,7 +39,7 @@ export type Database = {
           id?: string
           kind?: string
           label?: string | null
-          payload?: Json
+          payload?: NonNullable<Json>
           trip_id?: string
           user_id?: string
         }
@@ -63,6 +64,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -104,6 +106,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -136,15 +139,16 @@ export type Database = {
       }
       wandr_trips: {
         Row: {
-          brief: Json
+          brief: NonNullable<Json>
           created_at: string
           id: string
           initial_prompt: string
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
-          brief?: Json
+          brief?: NonNullable<Json>
           created_at?: string
           id?: string
           initial_prompt: string
@@ -152,7 +156,7 @@ export type Database = {
           user_id: string
         }
         Update: {
-          brief?: Json
+          brief?: NonNullable<Json>
           created_at?: string
           id?: string
           initial_prompt?: string
